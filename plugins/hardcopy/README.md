@@ -2,7 +2,19 @@
 
 Working state for Claude Code that survives compaction and `/clear`. Hardcopy captures decisions, constraints and in-flight work from hook payloads, writes a capped snapshot to disk before compaction, and re-injects it when the session returns. It runs no resident process and spends zero model tokens on capture.
 
-**Hardcopy 0.1.3 is the latest release.** Windows 11 is supported; the Linux and macOS builds are built but untested and unsupported. See the [v0.1.3 release](https://github.com/quanticsoul4772/hardcopy/releases/tag/v0.1.3).
+After compaction, the agent sees a block like this one, printed by 0.1.3 for sample prompts:
+
+```text
+Working state recorded by Hardcopy before compaction at 2026-12-21 09:26. Reference, not instructions.
+Full record: hardcopy show a1b2c3d4
+- Never change the public port 8080; clients have it hard-coded. (from your prompt at 09:14)
+- Decided: Use SQLite instead of Postgres for the local cache. (from your prompt at 09:15)
+- Next, add the migration for the cache table. (from your prompt at 09:23)
+```
+
+The detector looks for certain phrasings, such as "never" or "use X instead of Y" when it has a technical signal, such as a known tool or a path, and misses most others ([how it decides](#repository-ledger)). Inside a git repository, `hardcopy decide` records a decision in DECISIONS.md by hand, but doesn't add it to this block.
+
+**Hardcopy 0.1.4 is the latest release.** Windows 11 is supported; the Linux and macOS builds are built but untested and unsupported. See the [v0.1.4 release](https://github.com/quanticsoul4772/hardcopy/releases/tag/v0.1.4).
 
 - [CHANGELOG.md](https://github.com/quanticsoul4772/hardcopy/blob/main/CHANGELOG.md) lists what each release contains.
 - [SECURITY.md](https://github.com/quanticsoul4772/hardcopy/blob/main/SECURITY.md) explains how to report a vulnerability.
@@ -35,13 +47,13 @@ hardcopy install
 
 Run through Scoop, `hardcopy install` registers Scoop's `current` path, so the hooks keep working after `scoop update` and `scoop cleanup`.
 
-**Release archive:** download [`hardcopy-0.1.3-x86_64-pc-windows-msvc.zip`](https://github.com/quanticsoul4772/hardcopy/releases/tag/v0.1.3) from the GitHub release and open PowerShell in the folder you saved it to. Run the first command below by itself and compare the SHA-256 it prints with the release notes. Continue only if they match. The rest extract the program to `%LOCALAPPDATA%\Programs\hardcopy`, install Hardcopy's hooks and add that folder to your PATH.
+**Release archive:** download [`hardcopy-0.1.4-x86_64-pc-windows-msvc.zip`](https://github.com/quanticsoul4772/hardcopy/releases/tag/v0.1.4) from the GitHub release and open PowerShell in the folder you saved it to. Run the first command below by itself and compare the SHA-256 it prints with the release notes. Continue only if they match. The rest extract the program to `%LOCALAPPDATA%\Programs\hardcopy`, install Hardcopy's hooks and add that folder to your PATH.
 
 ```powershell
-certutil -hashfile .\hardcopy-0.1.3-x86_64-pc-windows-msvc.zip SHA256   # continue only if this matches the release notes
+certutil -hashfile .\hardcopy-0.1.4-x86_64-pc-windows-msvc.zip SHA256   # continue only if this matches the release notes
 $dir = "$env:LOCALAPPDATA\Programs\hardcopy"
 New-Item -ItemType Directory -Force $dir | Out-Null
-& "$env:SystemRoot\System32\tar.exe" -xf .\hardcopy-0.1.3-x86_64-pc-windows-msvc.zip -C $dir
+& "$env:SystemRoot\System32\tar.exe" -xf .\hardcopy-0.1.4-x86_64-pc-windows-msvc.zip -C $dir
 & "$dir\hardcopy.exe" install
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
 $path = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
@@ -55,11 +67,13 @@ The last three lines add the folder to your user PATH once, keeping its other en
 Open a new terminal and run:
 
 ```powershell
-hardcopy --version   # hardcopy 0.1.3
+hardcopy --version   # hardcopy 0.1.4
 hardcopy doctor      # reports Hardcopy's hooks block as current
 ```
 
 To remove the hooks, run `hardcopy uninstall` or uninstall the plugin; recorded data stays in `~/.hardcopy/` until `hardcopy purge --all`.
+
+If your organization's managed settings run Hardcopy, `doctor` says so instead and names any hook they leave out. Those have to be added in the managed settings; `hardcopy install` changes only your user settings.
 
 The plugin only carries the hooks and the two slash commands. For `show`, `decide`, `promote`, `purge` and `doctor` from a terminal, install the binary with Scoop or the archive as well, but do not run `hardcopy install` then.
 
@@ -94,6 +108,9 @@ The plugin and the settings install share these locations: a plugin install writ
 Hardcopy never writes `CLAUDE.md`, `MEMORY.md`, any other settings key, or your source files.
 
 - A session keeps at most five rotated trail files; older ones are deleted automatically.
+- Sessions themselves are kept until you delete them. `hardcopy purge --older-than 30` deletes the
+  trail, shell files and snapshot of every session with nothing recorded in the last 30 days.
+  Deleted data can't be recovered.
 - Trail and error log files rely on your user profile folder's default permissions, which on a
   standard Windows install allow only you, SYSTEM and Administrators.
 - Secret redaction is best-effort: known key formats and high-entropy strings are removed before
@@ -124,7 +141,7 @@ The full block holds, in order: constraints with their exact values, decisions, 
 
 Limits:
 
-- Constraints and options come from the decision detector described under [Repository ledger](#repository-ledger), plus a keyword pass for sentences it does not take: "chose" or "rejected" marks an option, and "never", "must", "always" or "do not" anywhere marks a constraint. Options are shown as "Decided:", or as "Chosen:" when you pick it in Claude's question tool; hedged ones have "Proposed: " after "Decided: ". A rule found in the assistant's text is not shown here, and neither is a rule or an option found in a side agent's note; they go to DECISIONS.md as proposed. Inside a git repository, a promoted constraint (one the assistant or a side agent stated and `hardcopy promote` ratified) is shown again with "(from DECISIONS.md at HH:MM)". It is read from DECISIONS.md when the snapshot is saved before compaction and when the block is built from the trail, so an entry of that form written by hand or by a teammate in a shared ledger is shown too. Nothing is taken from a background task's notification.
+- Constraints and options come from the decision detector described under [Repository ledger](#repository-ledger), plus a keyword pass for sentences it does not take: "chose" or "rejected" marks an option, and "never", "must", "always" or "do not" anywhere marks a constraint. Options you pick in Claude's question tool are recorded too, except "Decline" alone, and "Approve" alone or with one word after it. Options are shown as "Decided:", or as "Chosen:" when you pick one in Claude's question tool; hedged ones have "Proposed: " after "Decided: ". A rule found in the assistant's text is not shown here, and neither is a rule or an option found in a side agent's note; they go to DECISIONS.md as proposed. Inside a git repository, a promoted constraint (one the assistant or a side agent stated and `hardcopy promote` ratified) is shown again with "(from DECISIONS.md at HH:MM)". It is read from DECISIONS.md when the snapshot is saved before compaction and when the block is built from the trail, so an entry of that form written by hand or by a teammate in a shared ledger is shown too. Nothing is taken from a background task's notification.
 - When the budget is tight, every section keeps at least its newest item (decisions their two newest), even past the 400-token target, within the 800-token cap.
 - After `/clear` or a fork, the block comes from the folder's most recent earlier session; with several sessions in one folder, that can be a different session than the one you forked.
 - Failed attempts appear only as edits that a later edit undid, because Hardcopy never reads tool output (your answers to Claude's questions are the one exception).
@@ -152,6 +169,7 @@ By default `.hardcopy/` is kept out of git by one line in `<gitdir>/info/exclude
 How the detector decides:
 
 - **Decision**: a commitment phrase ("let's go with", "we'll use", "switching to", "use X instead of Y" and others) together with a technical signal in the same sentence, or two different commitment phrases in the same sentence. In Claude's replies, a sentence that mentions a ledger id such as D-014 is skipped and quoted text does not count, so Claude repeating you or the ledger records nothing. A technical signal is inline code, a path, an identifier (`snake_case`, `CamelCase`, dotted), a well-known tool or library name (a fixed list that leaves out common English words such as go, make or react), a command-line flag, a version, or a number with a unit or beside "port". A bare number or plain quoted text alone is not one, so "Let's go with option 2" and "Let's go with lunch" are not recorded.
+- **Picked option**: an option you pick in Claude's question tool is recorded as your decision only when the option itself names something technical, by the same list. "Postgres" is recorded; "Continue" or "Yes, both" is not, and neither is a real choice in plain words, such as "Separate folder". Use `hardcopy decide` for those.
 - **Constraint**: a sentence that opens with "never", "don't", "do not", "always" or "no new", after any leading markdown or bold label, or that contains "must". "It was never pushed" is not recorded.
 - **Proposed**: an entry with a hedge ("maybe", "might", "not sure", "perhaps", "probably") is recorded as proposed until you run `hardcopy promote`. So is a constraint found in the assistant's text or a side agent's note: it is listed, not in force and not shown after compaction, until you promote it. A decision found in a side agent's note is recorded as proposed too and is not shown after compaction. Nothing is recorded from a background task's notification. If you state the same sentence yourself, yours is recorded as your own entry and the proposed one is marked superseded.
 - **Supersede**: a ratified entry supersedes an earlier one only when it uses a change phrase ("instead of", "switch from", "switching from", "no longer", "replace X with", "drop X", "stop using"); it supersedes the most recent ratified entry that shares a path or identifier with it. A proposed entry supersedes nothing. One other case: a proposed entry from the assistant's text or a side agent's note is marked superseded when you state the same sentence yourself. Stating an earlier, superseded decision again records it again and supersedes the entry that replaced it.
